@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PDF Master — Read, Edit &amp; Manage PDFs</title>
   <meta name="description" content="A privacy-first PDF reader and toolkit. View, organize, annotate and convert PDF files locally on your device." />
-  <script defer src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
     body { background: #090617; color: #fff; height: 100vh; height: 100dvh; overflow: hidden; }
@@ -214,7 +211,7 @@
       background: linear-gradient(145deg, rgba(29,26,53,.88), rgba(16,14,32,.88));
       border: 1px solid var(--surface-border);
       box-shadow: inset 0 1px 0 rgba(255,255,255,.045), 0 8px 20px rgba(0,0,0,.12);
-      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      
     }
     .tool-card {
       min-height: 78px; padding: 14px; gap: 12px; border-radius: 18px;
@@ -254,7 +251,7 @@
     .mini-btn:hover { background-color: rgba(168,85,247,.36); }
     .reader-topbar { height: 58px; padding: 0 12px; background: rgba(15,14,22,.94); border-color: rgba(255,255,255,.08); }
     .reader-title { letter-spacing: -.015em; }
-    .dots-menu { border-color: rgba(196,164,255,.2); box-shadow: 0 18px 48px rgba(0,0,0,.48); backdrop-filter: blur(18px); }
+    .dots-menu { border-color: rgba(196,164,255,.2); box-shadow: 0 18px 48px rgba(0,0,0,.48);  }
     .dots-menu button { transition: background-color .2s ease; }
     .dots-menu button:hover { background: rgba(168,85,247,.14); }
     .picker-label, .action-btn {
@@ -555,6 +552,25 @@
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition-delay: 0ms !important; }
     }
+  
+    /* Performance mode: flat surfaces and no GPU-heavy decorative effects. */
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      box-shadow: none !important;
+      text-shadow: none !important;
+    }
+    .hero-banner, .tool-card, .adv-chip, .recent-item, .set-item, .tool-card-box,
+    .catalog-card, .dots-menu, .circle-btn, .icon-btn, .action-btn, .picker-label {
+      transform: none !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      box-shadow: none !important;
+    }
+    #screen-home { background-image: none !important; }
   </style>
 </head>
 <body>
@@ -801,6 +817,45 @@
   </div>
 </div>
 <script>
+  // Heavy PDF engines are fetched only when a feature actually needs them.
+  const LIBRARY_URLS = {
+    pdfjs: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+    pdflib: 'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js',
+    jspdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
+  };
+  const libraryLoads = Object.create(null);
+  function loadLibrary(name) {
+    if (name === 'pdfjs' && window.pdfjsLib) return Promise.resolve();
+    if (name === 'pdflib' && window.PDFLib) return Promise.resolve();
+    if (name === 'jspdf' && window.jspdf) return Promise.resolve();
+    if (!LIBRARY_URLS[name]) return Promise.reject(new Error('Unknown library: ' + name));
+    if (libraryLoads[name]) return libraryLoads[name];
+    libraryLoads[name] = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = LIBRARY_URLS[name];
+      script.async = true;
+      script.onload = () => {
+        if (name === 'pdfjs' && window.pdfjsLib) {
+          pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          resolve();
+        } else if ((name === 'pdflib' && window.PDFLib) || (name === 'jspdf' && window.jspdf)) resolve();
+        else reject(new Error('Library failed to initialize: ' + name));
+      };
+      script.onerror = () => { delete libraryLoads[name]; reject(new Error('Could not load ' + name + '. Check your connection and retry.')); };
+      document.head.appendChild(script);
+    });
+    return libraryLoads[name];
+  }
+  async function ensureToolLibraries(type) {
+    const needsPdfJs = new Set(['compress','pdf2jpg','pdf2word','pdf2markdown','pdf2excel','summary','compare','unlock','protect','redact','ocr','repair','forms','delete','extract','split']);
+    const needsPdfLib = new Set(['photo2pdf','jpg2pdf','scanner','merge','split','rotate','delete','rearrange','watermark','pageNumbers','crop','protect','unlock','compress','redact','repair','forms','extract']);
+    const jobs = [];
+    if (needsPdfJs.has(type)) jobs.push(loadLibrary('pdfjs'));
+    if (needsPdfLib.has(type)) jobs.push(loadLibrary('pdflib'));
+    if (type === 'protect') jobs.push(loadLibrary('jspdf'));
+    await Promise.all(jobs);
+  }
+
   let activeScreen = 'home';
   const ADMOB_BANNER_ID = 'ca-app-pub-7705697526952219/7766321592';
   const ADMOB_INTER_ID  = 'ca-app-pub-7705697526952219/7724677730';
@@ -860,59 +915,18 @@
       applyAppTheme(localStorage.getItem('pdfmaster_theme') === 'light' ? 'light' : 'dark');
       applyAppOptions();
       renderToolCatalog();
-      if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-      initAdMob(); loadHistoryUI(); loadGoogleUser(); updatePremiumUI();
+      loadHistoryUI(); updatePremiumUI();
       if (window.__pendingPdf) { window.openSharedPdf(window.__pendingPdf.b64, window.__pendingPdf.name); window.__pendingPdf = null; }
       else if (sessionStorage.getItem('restore_scanner') === '1') { sessionStorage.removeItem('restore_scanner'); openTool('scanner'); }
     } catch (e) {}
   });
 
-  let __adBannerReady = false, __interReady = false;
-  async function preloadInterstitial() {
-    if (isPremiumActive() || __interReady) return;
-    try {
-      const AdMob = window.Capacitor?.Plugins?.AdMob; if (!AdMob) return;
-      await AdMob.prepareInterstitial({ adId: ADMOB_INTER_ID, isTesting: false });
-      __interReady = true;
-    } catch (e) { __interReady = false; }
-  }
-  async function initAdMob() {
-    if (isPremiumActive()) return;
-    try {
-      const AdMob = window.Capacitor?.Plugins?.AdMob; if (!AdMob) return;
-      await AdMob.initialize({ testingDevices: [], initializeForTesting: false });
-      showHomeBanner();
-      preloadInterstitial();
-    } catch (e) {}
-  }
-  async function showHomeBanner() {
-    if (isPremiumActive()) return;
-    try {
-      const AdMob = window.Capacitor?.Plugins?.AdMob; if (!AdMob) return;
-      if (__adBannerReady) { await AdMob.resumeBanner(); }
-      else {
-        await AdMob.showBanner({ adId: ADMOB_BANNER_ID, adSize: "ADAPTIVE_BANNER", position: "BOTTOM_CENTER", isTesting: false });
-        __adBannerReady = true;
-      }
-    } catch (e) {}
-  }
-  async function hideHomeBanner() {
-    try { const AdMob = window.Capacitor?.Plugins?.AdMob; if (AdMob && __adBannerReady) await AdMob.hideBanner(); } catch (e) {}
-  }
-  async function showSaveAd() {
-    if (isPremiumActive()) return;
-    try {
-      const AdMob = window.Capacitor?.Plugins?.AdMob; if (!AdMob) return;
-      if (!__interReady) {
-        await Promise.race([preloadInterstitial(), new Promise(r => setTimeout(r, 2000))]);
-      }
-      if (__interReady) {
-        __interReady = false;
-        await AdMob.showInterstitial();
-        setTimeout(preloadInterstitial, 3000);
-      }
-    } catch (e) { __interReady = false; }
-  }
+  // Ads are intentionally not initialized or prefetched. No external ad service
+  // is contacted during startup or while navigating the app.
+  async function showHomeBanner() {}
+  async function hideHomeBanner() {}
+  async function showSaveAd() {}
+
 
   window.handleAndroidBack = function() {
     if (document.getElementById('dots-menu').classList.contains('show')) { toggleDotsMenu(); return 'handled'; }
@@ -928,7 +942,6 @@
     activeScreen = name;
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     document.getElementById('screen-' + name).classList.add('active');
-    if (name === 'home') showHomeBanner(); else hideHomeBanner();
     if (name === 'settings') updatePremiumUI();
   }
   function openReader() { openScreen('reader'); }
@@ -1040,8 +1053,8 @@ if (window.AndroidBridge && window.AndroidBridge.buySubscription) {
 
   async function loadPdfFile(file) { if (file) openPdfInTab(await file.arrayBuffer(), file.name, true); }
   async function openPdfInTab(arrayBuffer, fileName, recordHistory, password) {
-    if (!window.pdfjsLib) return alert('Internet required once to load PDF engine.');
     try {
+      await loadLibrary('pdfjs');
       const opts = { data: arrayBuffer.slice(0) }; if (password) opts.password = password;
       const pdfDoc = await pdfjsLib.getDocument(opts).promise;
       if (recordHistory) saveToHistory(fileName, arrayBuffer);
@@ -1441,6 +1454,7 @@ if (window.AndroidBridge && window.AndroidBridge.buySubscription) {
 
   async function saveEditedPdf(mode) {
     const tab = openTabs[activeTabIdx]; if (!tab) return alert('Open a PDF first!');
+    await loadLibrary('pdflib');
     const pdfDoc = await PDFLib.PDFDocument.load(tab.bytes), pages = pdfDoc.getPages();
     document.querySelectorAll('.page-wrapper').forEach(w => {
       const drawLayer = w.querySelector('.draw-layer'), ctx = drawLayer.getContext('2d');
@@ -1472,7 +1486,6 @@ if (window.AndroidBridge && window.AndroidBridge.buySubscription) {
   }
 
   async function downloadFile(blob, filename, mode, previewPassword) {
-    if (mode !== 'print') await showSaveAd();
     const buf = await blob.arrayBuffer();
     if (blob.type === 'application/pdf' && activeScreen === 'tool') renderInlineResultPreview(buf, previewPassword);
     const b64 = arrayBufferToBase64(buf);
@@ -1678,6 +1691,14 @@ if (window.AndroidBridge && window.AndroidBridge.buySubscription) {
       return;
     }
 
+    const hasPdf = cachedFiles.some(item => item.type === 'application/pdf' || /\.pdf$/i.test(item.name));
+    try {
+      if (hasPdf && ['delete'].includes(currentToolType)) await loadLibrary('pdfjs');
+      if (currentToolType === 'forms') await loadLibrary('pdflib');
+    } catch (err) {
+      document.getElementById('t-info').textContent = err.message;
+      return;
+    }
     document.getElementById('t-info').textContent = `${cachedFiles.length} file(s) loaded. Tap Save above.`;
     document.getElementById('tool-top-save').style.display = 'block';
     document.getElementById('t-thumbs-wrap').style.display = 'block';
@@ -1860,6 +1881,7 @@ if (window.AndroidBridge && window.AndroidBridge.buySubscription) {
       if (!source) { status.textContent = 'Paste some text or HTML first.'; return; }
       status.textContent = 'Creating PDF...';
       try {
+        await loadLibrary('jspdf');
         const parsed = new DOMParser().parseFromString(source, 'text/html');
         parsed.querySelectorAll('script,style,noscript,iframe,object').forEach(node => node.remove());
         const text = (parsed.body.textContent || '').replace(/\s+/g, ' ').trim();
@@ -1881,6 +1903,12 @@ if (window.AndroidBridge && window.AndroidBridge.buySubscription) {
       return;
     }
     if (!cachedFiles.length) { status.textContent = 'Select a file to continue.'; return; }
+    try {
+      await ensureToolLibraries(type);
+    } catch (err) {
+      status.textContent = 'Could not load the required PDF engine: ' + err.message;
+      return;
+    }
     status.textContent = 'Processing...';
     try {
       if (type === 'photo2pdf' || type === 'jpg2pdf' || type === 'scanner') {
